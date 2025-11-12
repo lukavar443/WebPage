@@ -2,8 +2,8 @@ const express = require('express');
 const session = require('express-session');
 const mongoose = require('mongoose');
 const bodyParser = require('body-parser');
-const bcrypt = require('bcrypt');
 const User = require('./models/User');
+const { requireAuth } = require('./middleware/auth');
 
 const app = express();
 const port = 3030;
@@ -19,6 +19,7 @@ db.once('open', () => console.log('Connected to MongoDB'));
 
 // Middleware
 app.set('view engine', 'ejs');
+app.set('views', './views');
 app.use(bodyParser.urlencoded({ extended: true }));
 app.use(
   session({
@@ -45,16 +46,20 @@ app.get('/register', (req, res) => {
 
 app.post('/register', async (req, res) => {
   const { username, password } = req.body;
-  if (!username || !password) {
-    return res.render('register', { message: 'All fields are required' });
+  
+  // Validate credentials using User model method
+  const validation = await User.validateCredentials(username, password);
+  if (!validation.valid) {
+    return res.render('register', { message: validation.error });
   }
 
-  const existingUser = await User.findOne({ username });
-  if (existingUser) {
+  // Check if user already exists using User model method
+  if (await User.userExists(username)) {
     return res.render('register', { message: 'Username already exists' });
   }
 
-  const hashedPassword = await bcrypt.hash(password, 10);
+  // Hash password using User model method
+  const hashedPassword = await User.hashPassword(password);
   const newUser = new User({ username, password: hashedPassword });
   await newUser.save();
   res.redirect('/login');
@@ -68,7 +73,7 @@ app.post('/login', async (req, res) => {
   const { username, password } = req.body;
 
   const user = await User.findOne({ username });
-  if (!user || !(await bcrypt.compare(password, user.password))) {
+  if (!user || !(await user.comparePassword(password))) {
     return res.render('login', { message: 'Invalid username or password' });
   }
 
@@ -76,10 +81,7 @@ app.post('/login', async (req, res) => {
   res.redirect('/dashboard');
 });
 
-app.get('/dashboard', (req, res) => {
-  if (!req.session.user) {
-    return res.redirect('/login');
-  }
+app.get('/dashboard', requireAuth, (req, res) => {
   res.render('dashboard', { username: req.session.user.username });
 });
 
